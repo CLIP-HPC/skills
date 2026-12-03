@@ -20,7 +20,7 @@ Facts below reflect the docs as of 2026-10-29 (Azure archive and AzCopy: 2026-12
   - `azcopy sync` with `--delete-destination`;
   - in-place edits (`sed -i`, `perl -i`), archive extraction over existing files (`tar -x`, `unzip -o`), copies that replace existing files (`cp`, `rsync`), and `git clean`, `git reset --hard`, or `git checkout --` in a repository under `/groups`;
   - the same commands sent through `ssh cbe.next '...'`, and your own file-writing tools on existing files.
-- Group data belongs to the whole group. A path inside someone else's `user/<n>` folder, or in `lab`, isn't yours to clean up.
+- Group data belongs to the whole group. A path inside someone else's `user/<name>` folder, or in `lab`, isn't yours to clean up.
 - Never use a `/groups` path as the target of a destructive glob or variable that might be empty, for example `rm -rf "$OUTDIR"/`. Check the variable first.
 - Snapshots and backups exist, but they don't make deletion safe: restores take time, and the newest changes may not be captured yet.
 - When installed as a Claude Code plugin, `cbe` also adds a hook that asks the user before commands and file edits that delete, move, or overwrite paths under `/groups`, also when they run through `ssh`. It is a safety net, not a substitute for asking first: if it prompts, you skipped a step.
@@ -93,7 +93,7 @@ ls /groups/.snapshot | sort -t. -k2 | tail -3       # newest snapshots
 - Access to `/groups` is controlled by ACLs through group memberships. `chmod` and `chown` are silently ignored, and `ls -l` often shows `rwxrwxrwx` even when access is denied.
 - Don't try to fix "permission denied" with `chmod`. Access changes go through the group's admins (Windows Explorer) or the IT Servicedesk.
 - Never break inheritance or add single-user permissions on subfolders.
-- Typical group layout: `lab/` for shared data, `user/<n>/` for personal work in progress, and `facilities/<facility>/` for exchange with core facilities.
+- Typical group layout: `lab/` for shared data, `user/<name>/` for personal work in progress, and `facilities/<facility>/` for exchange with core facilities.
 
 ## Restore files
 
@@ -165,3 +165,4 @@ Support: the HPC Servicedesk (https://vbc.atlassian.net/servicedesk/customer/por
 - https://docs.vbc.ac.at/research-computing/cbe/transfer-data/index.md (rsync, rclone, Globus, EOS)
 - https://docs.vbc.ac.at/research-computing/cbe/cluster-resources/index.md
 - https://docs.vbc.ac.at/data-services/<page>/index.md, where `<page>` is one of `storage`, `storage-best-practices`, `storage-parallelization`, `storage-quotas`, `group-folder-structure`, `group-folder-permissions`, `azure-archive`, `use-azcopy-on-cbe`, `use-azure-storage-explorer`, `aconet-filesender`.
+
