@@ -9,7 +9,7 @@ metadata:
 
 # Data and filesystems on CBE.next
 
-Facts below reflect the docs as of 2026-10-29 and the cluster tools as of 2026-10-23. Items marked *not available yet* may have changed.
+Facts below reflect the docs as of 2026-10-29 (Azure archive and AzCopy: 2026-12-01) and the cluster tools as of 2026-10-23. Items marked *not available yet* may have changed.
 
 ## Hard rules
 
@@ -125,18 +125,24 @@ ls /users/.snapshot
 | S3, Azure Blob, SharePoint/OneDrive, WebDAV, SFTP | `rclone` | Configure a remote once with `rclone config` (stored in `$HOME`). Use `rclone copy`, run large copies as batch jobs, and verify with `rclone check`. `rclone sync` deletes files at the destination: dry-run first (`--dry-run`) and get approval. |
 | EOS, XRootD, VOMS (HEP) | `/eos` on login and compute nodes; `eos` client on login nodes; `xrdcp` and `xrdfs` | EOS has no snapshots and no backup. For EOS, XRootD, certificates, and proxies, use the `grid-data` and `grid-identity` skills from the `grid` plugin, if installed. |
 
-Before a large transfer, confirm the source, destination, and free quota. After it, verify file counts and checksums, or rely on the tool's own verification (`rclone check`, AzCopy `--put-md5`).
+Before a large transfer, confirm the source, destination, and free quota. After it, verify file counts and checksums, or use the tool's own verification (`rclone check`, AzCopy `--compare-hash=MD5 --dry-run` after uploading with `--put-md5`).
 
 ### Azure archive with AzCopy
 
-- Each group has its own Azure archive blob; IT provides the URL.
-- `azcopy` is on every user's `PATH`; no module or own installation is needed.
-- Authentication is interactive (a device code entered in a browser) and is needed for every AzCopy command. So the transfer runs in an interactive job (`salloc --time=... --cpus-per-task=16 --mem-per-cpu=2G`) inside a `tmux` session, and the user must complete the sign-in. Interactive jobs end after at most 4 hours, whatever `--time` says, so split long transfers or resume them with `azcopy jobs resume`. You can prepare the commands but can't sign in for them.
-- Use `azcopy sync <folder> <blob-url> --put-md5`. Check `Final Job Status` and resume failures with `azcopy jobs resume <id>`.
-- About 1 TB in 30 minutes was measured with mid-sized files.
-- Archived data can't be renamed or moved. Retrieving it needs rehydration by IT, which takes up to 15 hours. Downloads are expensive: a full download costs about a year of storage.
-- No backup of the archive: deleted data is kept only 7 more days, and deleting can cost extra. Symlinks aren't supported: valid ones are uploaded as files (doubling the space), broken ones cause errors.
-- Don't zip files before uploading unless they are very small and numerous.
+- The archive is for finished data that no longer changes. Each group has its own archive, usually `https://<group>vbc.blob.core.windows.net/<group>archive`; if IT gave a different URL, use that. Uploading needs the user to be one of the group's archive uploaders, set up through the IT Servicedesk. For browsing or small uploads from a laptop, Azure Storage Explorer is easier.
+- `azcopy` is installed on all CBE.next nodes; no module or own installation is needed.
+- Run transfers on a compute node, never on a login node: inside `tmux`, `salloc --time=04:00:00 --cpus-per-task=16 --mem-per-cpu=2G`. Keep `--mem-per-cpu=2G`: with the default memory, AzCopy is killed as soon as it uploads larger files. 16 CPUs upload large files about three times faster than 4.
+- Interactive jobs end after at most 4 hours, whatever `--time` says. For longer transfers, hold a node with a placeholder job, `sbatch --job-name=azcopy-hold --partition=c --qos=medium --time=2-00:00:00 --cpus-per-task=16 --mem-per-cpu=2G --output=/dev/null --wrap "sleep infinity"` (`medium` allows 2 days, `long` 14), then `ssh` to the node shown by `squeue --me` once the job runs, and `scancel` the job when the transfer is done.
+- Sign in once per node with `azcopy login`: the user opens https://login.microsoft.com/device, enters the code, confirms **Azure Storage AzCopy**, and signs in with the institute account. Later commands on that node reuse the sign-in. It is valid only on that node and lasts about two hours, so sign in right before the transfer. You can prepare the commands but can't sign in for the user. If `azcopy login` fails with `failed to save key, permission denied`, run `keyctl session` and sign in again in that shell.
+- Upload with `azcopy sync /groups/<group>/lab/project-x "https://<group>vbc.blob.core.windows.net/<group>archive/project-x" --put-md5`, naming the destination after the folder. `Final Job Status: Completed` means every file arrived; for `CompletedWithErrors`, show failures with `azcopy jobs show <job-id> --with-status=Failed` and retry with `azcopy jobs resume <job-id>`. Running the same `sync` again uploads only new or newer files.
+- When the sign-in expires during a transfer, AzCopy pauses with `Authentication is required to continue the job`. The user reattaches to `tmux`, presses Ctrl-C, runs `azcopy login`, and then `azcopy jobs resume <job-id>` (the ID is in `Job <job-id> has started` or `azcopy jobs list`). Two hours cover roughly 4 to 13 TB of large files; 100 TB take roughly 15 to 45 hours, and many small files are slower.
+- Before the original is deleted, compare it with the archive: the same `sync` command with `--compare-hash=MD5 --dry-run` instead of `--put-md5`. It changes nothing. No `DRYRUN: copy` lines means every file is in the archive with the right content; listed files must be uploaded again and the check repeated. Files uploaded without a checksum are always listed. The line `INFO: One or more hash storage operations (read/write) have failed` is harmless; `--local-hash-storage-mode=HiddenFiles --hash-meta-dir=$SCRATCHDIR/azcopy-hashes` avoids it. Deleting the original still needs the user's confirmation (see Hard rules).
+- Never use `--delete-destination=true`, and never run `azcopy remove` without explicit confirmation. The archive has no explicit backup (three copies in one EU data centre), deleted and replaced files stay billed as previous versions for some time, and files deleted less than 180 days after reaching the archive tier are charged for the full 180 days.
+- Prepare the folder before uploading. AzCopy skips symbolic links without a message and doesn't count them (list them with `find <folder> -type l`, and upload the data they point to instead), doesn't upload empty folders, uploads hard-linked files as separate full copies, and uploads files whose names end with a dot again on every sync (rename them). Pack folders whose files average under about 10 MB into `tar` files, because restores are charged per file; leave larger files unpacked so they can be restored one by one.
+- Upload final data only, one folder per dataset with a meaningful name: archived files can't be renamed or moved, and every changed file is stored and billed again.
+- Files move to colder tiers counted from their upload: Hot for 7 days, Cool until day 37, then Archive. Show tiers with `azcopy list <url> --properties "BlobAccessTier;LastModifiedTime"`, and count and size with `--running-tally`. Hot and Cool files download directly with `azcopy copy <blob-url> <local-folder> --check-md5 FailIfDifferent` (`--recursive` for a folder). Archive files must first be restored by IT into a separate rehydration container: the user opens an IT Servicedesk ticket with the archive name and the exact paths; Microsoft quotes up to 15 hours, so plan one to two days.
+- AzCopy keeps logs and job plans in `~/.azcopy`, which can fill `$HOME`. Clean up with `azcopy jobs clean`, or before the transfer set `AZCOPY_LOG_LOCATION=$SCRATCHDIR/azcopy` and `AZCOPY_JOB_PLAN_LOCATION=$SCRATCHDIR/azcopy/plans`.
+- Errors: `401` with `NoAuthenticationInformation`, or `please log in with azcopy's login command again`, means not signed in on this node or the sign-in expired. `403` with `AuthorizationPermissionMismatch` means no permission for this archive: ask the IT Servicedesk. `409 This operation is not permitted on an archived blob` means the file needs a restore.
 
 ## When to stop and hand back to the user
 
@@ -146,6 +152,7 @@ Stop for:
 - quota exceeded, or "permission denied" that persists;
 - transfers of several terabytes;
 - interactive authentication (AzCopy, Globus);
+- any deletion in the Azure archive;
 - restores from backup;
 - changes to striping or permissions.
 
@@ -156,5 +163,5 @@ Support: the HPC Servicedesk (https://vbc.atlassian.net/servicedesk/customer/por
 - https://docs.vbc.ac.at/research-computing/cbe/storage-and-data/index.md
 - https://docs.vbc.ac.at/research-computing/cbe/transfer-data/index.md (rsync, rclone, Globus, EOS)
 - https://docs.vbc.ac.at/research-computing/cbe/cluster-resources/index.md
-- https://docs.vbc.ac.at/data-services/<page>/index.md, where `<page>` is one of `storage`, `storage-best-practices`, `storage-parallelization`, `storage-quotas`, `group-folder-structure`, `group-folder-permissions`, `azure-archive`, `use-azcopy-on-cbe`, `aconet-filesender`.
+- https://docs.vbc.ac.at/data-services/<page>/index.md, where `<page>` is one of `storage`, `storage-best-practices`, `storage-parallelization`, `storage-quotas`, `group-folder-structure`, `group-folder-permissions`, `azure-archive`, `use-azcopy-on-cbe`, `use-azure-storage-explorer`, `aconet-filesender`.
 
