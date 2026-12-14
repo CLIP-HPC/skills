@@ -209,10 +209,33 @@ def split_segments(tokens):
         yield seg
 
 
+def strip_comments(command):
+    out, quote, i = [], None, 0
+    while i < len(command):
+        c = command[i]
+        if c == "\\" and quote != "'":
+            out.append(command[i:i + 2])
+            i += 2
+            continue
+        if quote:
+            if c == quote:
+                quote = None
+        elif c in "'\"":
+            quote = c
+        elif c == "#" and (i == 0 or command[i - 1] in " \t\n;&|("):
+            while i < len(command) and command[i] != "\n":
+                i += 1
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
 def analyse(command, ctx, whole):
     try:
         # Newlines separate commands, so make them punctuation, not whitespace.
-        lex = shlex.shlex(command, posix=True, punctuation_chars=";&|()<>\n")
+        lex = shlex.shlex(strip_comments(command), posix=True, punctuation_chars=";&|()<>\n")
+        lex.commenters = ""
         lex.whitespace = " \t\r"
         lex.whitespace_split = True
         tokens = list(lex)
@@ -692,6 +715,10 @@ def decide(event):
             context_targets("targets are computed at run time", ctx, ctx.text)
     else:
         file_tool_hits(event, ctx)
+
+    if not any(os.path.isdir(r) for r in roots):
+        ctx.hits = [h for h in ctx.hits
+                    if h[2] or any(inside(h[1].split("  (")[0], r) for r in roots)]
 
     if not ctx.hits:
         return None
