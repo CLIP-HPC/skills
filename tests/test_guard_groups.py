@@ -166,6 +166,23 @@ class GuardGroups(unittest.TestCase):
         self.assertAsks(heredoc + "sed -i 's/x/y)/' notes.md", cwd=self.lab)
         self.assertAsks(heredoc + "sed -i '/^$/d' notes.md", cwd=self.lab)
 
+    def test_host_without_protected_root(self):
+        absent = os.path.join(self.tmp.name, "absent")
+        env = {"CBE_PROTECTED_PATHS": absent}
+        self.assertAllows("python3 -c \"import os; n = 6 / 2; os.remove('x.tmp')\"", cwd=self.other, extra_env=env)
+        self.assertAllows("cat > a.py <<'EOF'\nx\nEOF\nsed -i \"s/^M = \\\".*\\\"/M = \\\"$m\\\"/\" a.py",
+                          cwd=self.other, extra_env=env)
+        self.assertAllows("find / -name x | xargs rm -f", cwd=self.other, extra_env=env)
+        self.assertAsks("ssh cbe.next 'rm -rf %s/lab/bob'" % absent, "cbe.next:", cwd=self.other, extra_env=env)
+        reason = self.run_hook("echo \"x && ssh cbe.next rm -rf %s/lab" % absent,
+                               cwd=self.other, extra_env=env)["permissionDecisionReason"]
+        self.assertIn("may be on the ssh host", reason)
+        self.assertAsks("s cbe.next \"rm -rf %s/lab/$(date +%%F)\"" % absent, absent, cwd=self.other, extra_env=env)
+
+    def test_hash_inside_word(self):
+        self.assertAsks("nix run nixpkgs#hello && rm -r experiment", "experiment")
+        self.assertAllows("ls # it's gone: rm -r experiment")
+
     def test_file_tools(self):
         existing = os.path.join(self.lab, "results.txt")
         self.assertIsNotNone(self.run_hook(None, tool="Write", tool_input={"file_path": existing, "content": "x"}))
